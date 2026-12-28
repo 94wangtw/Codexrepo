@@ -1,0 +1,30 @@
+﻿IIS W3C 爬蟲跡證蒐集與判讀
+
+一、先保全
+在 IIS 管理員「網站」查看目標站台 ID，在「記錄」確認目錄及 W3C 格式。預設路徑為 %SystemDrive%\inetpub\logs\LogFiles\W3SVC<站台ID>。請及早保留輪替前的檔案，包含事件前後的對照時段。多台主機分開執行，另保存 CDN、WAF、負載平衡器與應用程式稽核記錄。記下各主機時區及時鐘誤差。
+
+二、執行
+在有讀取權限的 Windows PowerShell 5.1 以上環境，切換至腳本所在目錄。確認腳本符合組織執行政策。輸出目錄應限制存取，並預留完整副本與 CSV 空間。下例的站台 ID、日期、輸出位置請依實際情形更換。
+
+.\Collect-IIS.ps1 -LogDir "C:\inetpub\logs\LogFiles\W3SVC1" -FilePattern "u_ex260601*.log" -OutputRoot "D:\Evidence"
+
+預設讀取該目錄全部 u_ex*.log，不含子目錄。若日誌很多，先縮小檔名範圍。腳本會複製每個符合的完整檔案，再用記憶體彙整所選資料。時間與路徑篩選只限報表，不會縮小副本。檔名可能依本地時間輪替，請核對檔案內 UTC 時間。以下以台灣時間 2026/06/01 08:00 至 10:00 為例，起點包含，終點不包含。
+
+.\Collect-IIS.ps1 -LogDir "C:\inetpub\logs\LogFiles\W3SVC1" -FilePattern "u_ex260601*.log" -FromUtc "2026-06-01 00:00:00" -UntilUtc "2026-06-01 02:00:00" -PathPrefix "/products/" -OutputRoot "D:\Evidence"
+
+可加 -SiteHost "www.example.com" 精確比對 cs-host（若含連接埠也要填入）。限制路徑後，其他路徑如 /robots.txt 將不列入統計。請另看全站資料。
+
+三、結果
+每次建立獨立的 IIS- 開頭資料夾。確認 Run.json 已產生。Stats 中 Matched 為納入筆數，Filtered 為條件排除數，Skipped 為無法分析筆數。若有略過，查 FirstSkipped 所列行。需要 #Fields 宣告 date、time、c-ip、cs-uri-stem，指定 SiteHost 時也需要 cs-host。缺少 User-Agent 時不同用戶端可能合併。零筆結果不能排除爬蟲。
+
+raw 保存每個來源檔開啟當時長度的位元組副本。Manifest.csv 記錄來源、時間、長度及副本 SHA-256。寫入中的檔案可能有未完成行或尚未寫入的請求，輪替後可再次保存，避免重複計數。雜湊只能供後續比對副本完整性。請將清單另存於受控位置，記錄保管人及移交時間。
+可用 Get-FileHash -Algorithm SHA256 -LiteralPath ".\raw\實際檔名.log" 核對。
+
+Summary.csv 按主機、c-ip、User-Agent 分組。Signals 是初篩線索。AutomationUA 比對常見工具及爬蟲名稱，HighRate 預設為單一 UTC 日曆分鐘至少 60 次，ManyPaths 為選取期間至少 30 個不同路徑（不含查詢字串）。可用 -PerMinute 與 -DistinctPaths 自訂。這些門檻應依正常流量調整。包含靜態資源及所有方法。HTTP2xx 是 2xx 回應筆數，無法證明內容完整下載或遭複製。
+
+用 GroupID 在 Requests.csv 找明細，依 UTC 排序，以 File、Line 回查 raw。檢查連續翻頁、規律間隔、逐筆存取不同 ID、回應狀態和傳輸量。若差異僅在查詢字串，須在本機核對 raw 的 cs-uri-query。比較正常時段，排除監控、合法搜尋引擎、共用出口、網頁資源載入及內部批次。User-Agent 可偽造。代理環境須用可信代理紀錄還原來源，避免直接採信外部可自填的轉送標頭。
+
+日誌可能含個資、權杖或 Cookie。CSV 請以純文字欄位匯入，避免執行不可信內容。對外提供前遮蔽 IP、路徑識別碼、主機名稱及其他敏感值，保留一致代號。勿公開 raw。腳本不修改 IIS 設定，不上傳資料。
+
+四、紀錄範本
+站台與主機／UTC 時段／蒐集人與時間／日誌檔、行號及副本 SHA-256／分組代號與代理查證結果／請求數、尖峰分鐘、不同路徑數及 2xx 數／代表性請求序列／對照時段與已排除原因／仍待確認事項。
